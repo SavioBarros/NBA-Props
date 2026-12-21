@@ -2,6 +2,9 @@
 
 ## Em desenvolvimento
 
+- Detalhes no cartão do jogador em Destaques e Por jogo, com reaproveitamento das projeções ao abrir e fechar a análise.
+- Correção do sinal do value e limpeza dos filtros de jogo e casa ao trocar a fonte dos dados.
+
 - Backtest comparativo de distribuições discretas e ajustes por minutos, ritmo e defesa.
 
 - Projeção compartilhada entre tabela e detalhe, com tratamento de devoluções em linhas inteiras.
