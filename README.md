@@ -17,7 +17,7 @@ python -m pip install -r requirements.txt
 python -m streamlit run streamlit_app.py
 ```
 
-A **Demonstração** abre por padrão com jogadores, partidas e cotações simulados. Aplique os filtros e selecione uma linha para abrir o gráfico do jogador. A opção **Ao vivo** consulta a The Odds API e a NBA API. Para ativá-la, copie `.streamlit/secrets.example.toml` para `.streamlit/secrets.toml` e preencha `ODDS_API_KEY`. A variável de ambiente com o mesmo nome também é aceita.
+A **Demonstração** abre por padrão com jogadores, partidas e cotações simulados. Na barra lateral, escolha **Por jogo** ou **Destaques** e clique em **Aplicar filtros**. Use **Detalhes** para abrir o histórico no próprio cartão do jogador. A seleção de outra linha fecha a anterior. A opção **Ao vivo** consulta a The Odds API e a NBA API. Para ativá-la, copie `.streamlit/secrets.example.toml` para `.streamlit/secrets.toml` e preencha `ODDS_API_KEY`. A variável de ambiente com o mesmo nome também é aceita.
 
 ## Como a análise funciona
 
@@ -112,6 +112,6 @@ A automação do GitHub executa os testes em pushes e pull requests. A atualiza�
 
 ## Limitações
 
-A aproximação atual usa a estatística bruta do jogador. Minutos esperados, ritmo e defesa adversária são extensões a avaliar. O confronto direto infere o time do jogador pela última partida disponível, o que pode ficar desatualizado após uma transferência. A calibração com linhas simuladas mede desempenho para o limiar definido no backtest. Ela deve ser reavaliada para linhas históricas de mercado.
+A aproximação atual usa a estatística bruta do jogador. Os ajustes por minutos esperados, ritmo e defesa adversária foram avaliados no backtest de pontos e seguem como experimentos. O confronto direto infere o time do jogador pela última partida disponível, o que pode ficar desatualizado após uma transferência. A calibração com linhas simuladas mede desempenho para o limiar definido no backtest. Ela deve ser reavaliada para linhas históricas de mercado.
 
 Veja o [histórico de mudanças](CHANGELOG.md) e a [licença MIT](LICENSE).
