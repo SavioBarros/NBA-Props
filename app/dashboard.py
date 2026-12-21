@@ -69,16 +69,6 @@ def configure_page() -> None:
     [data-baseweb="tab-list"]{ border-bottom:1px solid var(--stroke); }
     button[kind="secondary"]{ border:1px solid var(--stroke) !important; }
 
-    .pick-card{
-      background: var(--card);
-      border:1px solid var(--stroke); border-radius:14px; padding:14px 16px;
-    }
-
-    .small-muted{ opacity:.8; font-size:12.5px; }
-    .badge{
-      display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px;
-      background:var(--card); border:1px solid var(--stroke);
-    }
     </style>
     """),
         unsafe_allow_html=True,
@@ -265,18 +255,6 @@ def render_selected_detail(
 ) -> None:
     """Mostra as janelas históricas da linha selecionada."""
     st.markdown("<hr/>", unsafe_allow_html=True)
-    col1, col2 = st.columns([5, 1])
-    with col1:
-        st.subheader(f"🔎 {detail['Jogador']} — {detail['Stat']} {detail['Lado']} {detail['Linha']}")
-        st.caption(
-            f"{detail['Jogo']} · Melhor book: {detail['Melhor Book']} · Odds: {detail['Odds']:.2f} · "
-            f"Value: {detail['Value (modelo) %']:.1f}%"
-        )
-    with col2:
-        if st.button("Fechar", key=f"close_{detail['rec_id']}", width="stretch"):
-            st.session_state["selected_rec_id"] = None
-            st.rerun()
-
     if df_a is None and df_b is None:
         st.warning("Sem histórico suficiente para exibir detalhes desse jogador.")
         return
@@ -307,12 +285,153 @@ def render_selected_detail(
 # =====================================================================
 # APP
 # =====================================================================
+def reset_data_filters() -> None:
+    """Limpa seleções que dependem dos jogos e das casas da fonte anterior."""
+    st.session_state.update(game_sel="Todos", bookmaker_sel="Todos", selected_rec_id=None)
+
+
+def toggle_detail(rec_id: str) -> None:
+    selected = st.session_state.get("selected_rec_id")
+    st.session_state["selected_rec_id"] = None if selected == rec_id else rec_id
+
+
+def render_player_card(
+    rec: dict[str, Any],
+    logs: dict[tuple[int, str], pd.DataFrame],
+    current_season: str,
+    comparison_season: str,
+    static_plot: bool,
+    rank: int | None = None,
+) -> None:
+    """Exibe uma linha e, quando selecionada, a análise na largura do cartão."""
+    rec_id = rec["rec_id"]
+    expanded = st.session_state.get("selected_rec_id") == rec_id
+    prefix = f"{rank}. " if rank is not None else ""
+    edge = rec["Value (modelo) %"]
+    with st.container(border=True):
+        summary, value, action = st.columns([4, 1.2, 1.2])
+        with summary:
+            st.subheader(
+                f"{prefix}{rec['Rating']} · {rec['Jogador']} — {rec['Stat']} {rec['Pick']}",
+                anchor=False,
+            )
+            st.caption(
+                f"{rec['Jogo']} · {rec['Melhor Book']} · Odds {rec['Odds']:.2f} · "
+                f"Projeção **{rec['Projeção']:.1f}** (Δ {rec['Diff vs linha']:+.1f}) · "
+                f"Cover **{rec['Prob (modelo) %']:.1f}%**"
+            )
+            history = f"L5 {fmt_rate(rec['L5 %'])} · L10 {fmt_rate(rec['L10 %'])}"
+            if rank is not None:
+                history += f" · {comparison_season} {fmt_rate(rec['Taxa lado comp %'])} · H2H {rec['H2H']}"
+            st.caption(history)
+        with value:
+            color_class = "value-positive" if edge >= 0 else "value-negative"
+            st.markdown(
+                f"<div class='{color_class}' style='font-size:1.35rem'>{edge:+.1f} p.p.</div>",
+                unsafe_allow_html=True,
+            )
+            st.caption("Value")
+        with action:
+            st.button(
+                "Fechar" if expanded else "📊 Detalhes",
+                key=f"detail_{rec_id}",
+                on_click=toggle_detail,
+                args=(rec_id,),
+                width="stretch",
+            )
+        if expanded:
+            player_id = rec["player_id"]
+            render_selected_detail(
+                rec,
+                logs.get((player_id, current_season)),
+                logs.get((player_id, comparison_season)),
+                static_plot,
+                current_season,
+                comparison_season,
+            )
+
+
+@st.fragment
+def render_player_list(
+    recs: list[dict[str, Any]],
+    logs: dict[tuple[int, str], pd.DataFrame],
+    current_season: str,
+    comparison_season: str,
+    cfg: dict[str, Any],
+) -> None:
+    """Abrir e fechar cartões reutiliza as projeções e os históricos já carregados."""
+    static_plot = cfg["static_plot"]
+    if cfg["main_view"] == "Destaques":
+        st.header("⭐ Destaques")
+        st.caption("Até 25 linhas com 4 ou 5 estrelas. Abra Detalhes para consultar o histórico do jogador.")
+        top_recs = [rec for rec in recs if rec["Estrelas"] >= 4][:25]
+        if not top_recs:
+            st.info("Nenhuma linha com 4 ou 5 estrelas nos filtros atuais.")
+        for rec in top_recs:
+            render_player_card(rec, logs, current_season, comparison_season, static_plot)
+        return
+
+    st.header("🏀 Por jogo")
+    st.caption("Abra uma partida e selecione Detalhes para ver o histórico no cartão do jogador.")
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for rec in recs:
+        grouped.setdefault(rec["Jogo"], []).append(rec)
+
+    game_order = sorted(
+        grouped,
+        key=lambda game: max(item["Value (modelo) %"] for item in grouped[game]),
+        reverse=True,
+    )
+
+    for game_idx, game in enumerate(game_order):
+        items = grouped[game]
+        render_items = items[: int(cfg["top_per_game"])]
+        best_value = max(item["Value (modelo) %"] for item in items)
+        expander_label = (
+            f"{game} — {len(render_items)} de {len(items)} linhas · melhor value {best_value:+.1f} p.p."
+        )
+        with st.expander(expander_label, expanded=(game_idx == 0), width="stretch"):
+            for rank, rec in enumerate(render_items, start=1):
+                render_player_card(rec, logs, current_season, comparison_season, static_plot, rank)
+
+            st.markdown("<hr/>", unsafe_allow_html=True)
+            df_game = pd.DataFrame(render_items)
+            df_game["Label"] = df_game["Jogador"].str.split().str[-1] + " " + df_game["Stat"] + " " + df_game["Lado"]
+            fig = go.Figure(
+                go.Bar(
+                    x=df_game["Label"],
+                    y=df_game["Value (modelo) %"],
+                    text=[f"{value:+.1f} p.p." for value in df_game["Value (modelo) %"]],
+                    textposition="outside",
+                    hovertemplate="%{x}<br>Vantagem: %{y:.1f} p.p.<extra></extra>",
+                )
+            )
+            fig.update_layout(
+                title=f"Vantagem por linha — {game}",
+                xaxis_title="Linha",
+                yaxis_title="Vantagem (p.p.)",
+                xaxis_tickangle=-25,
+                height=340,
+                margin=dict(l=10, r=10, t=50, b=10),
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+                showlegend=False,
+            )
+            st.plotly_chart(
+                fig,
+                width="stretch",
+                config={"displayModeBar": False, "staticPlot": static_plot},
+                key=f"game_chart_{_safe_key(game)}",
+            )
+
+
 def main() -> None:
     """Renderiza o painel em cada execução do Streamlit."""
     configure_page()
-    api_key = get_secret("ODDS_API_KEY")
     st.sidebar.title("Configurações")
-    data_mode = st.sidebar.radio("Fonte dos dados", ("Demonstração", "Ao vivo"))
+    data_mode = st.sidebar.radio(
+        "Fonte dos dados", ("Demonstração", "Ao vivo"), on_change=reset_data_filters
+    )
     demo_mode = data_mode == "Demonstração"
     if demo_mode:
         current_season, comparison_season = DEMO_SEASONS
@@ -327,6 +446,7 @@ def main() -> None:
     else:
         slate_date = datetime.now(timezone.utc).strftime("%d/%m/%Y")
         st.caption(f"Dados ao vivo · {slate_date} UTC")
+        api_key = get_secret("ODDS_API_KEY")
         if not api_key:
             st.error("Configure ODDS_API_KEY para usar dados ao vivo. A demonstração continua disponível na barra lateral.")
             st.stop()
@@ -612,7 +732,7 @@ def main() -> None:
     else:
         recs = sorted(recs, key=lambda item: (-item["Estrelas"], -item["Value (modelo) %"], -item["Prob (modelo) %"], item["Jogo"]))
 
-    CHEET_SHEET_COLUMNS = [
+    SHEET_COLUMNS = [
         "Rating",
         "Jogador",
         "Jogo",
@@ -629,26 +749,16 @@ def main() -> None:
         "Melhor Book",
     ]
 
-    grouped: dict[str, list[dict[str, Any]]] = {}
-    for rec in recs:
-        grouped.setdefault(rec["Jogo"], []).append(rec)
-
-    game_order = sorted(
-        grouped,
-        key=lambda game: max(item["Value (modelo) %"] for item in grouped[game]),
-        reverse=True,
-    )
-
     st.markdown("<hr/>", unsafe_allow_html=True)
     main_view = cfg["main_view"]
 
     if main_view == "Visão geral":
         st.header("📋 Visão geral")
         st.caption(
-            "Compare a linha de referência, a projeção e a frequência observada nos jogos recentes."
+            "Para abrir o histórico de um jogador, escolha Por jogo ou Destaques na barra lateral e aplique os filtros."
         )
         df_sheet = pd.DataFrame(recs)
-        sheet_display = df_sheet[[col for col in CHEET_SHEET_COLUMNS if col in df_sheet.columns]]
+        sheet_display = df_sheet[[col for col in SHEET_COLUMNS if col in df_sheet.columns]]
         st.dataframe(
             sheet_display,
             height=min(720, 48 + len(sheet_display) * 36),
@@ -664,141 +774,15 @@ def main() -> None:
                     min_value=0,
                     max_value=100,
                 ),
-                "Value (modelo) %": st.column_config.NumberColumn("Edge %", format="+%.1f"),
+                "Value (modelo) %": st.column_config.NumberColumn("Edge (p.p.)", format="%+.1f"),
                 "L5 %": st.column_config.NumberColumn(format="%.0f%%"),
                 "L10 %": st.column_config.NumberColumn(format="%.0f%%"),
                 "Odds": st.column_config.NumberColumn(format="%.2f"),
             },
         )
 
-    elif main_view == "Destaques":
-        st.header("⭐ Destaques")
-        st.caption("Picks com 4–5 estrelas, ordenadas por edge e cover probability.")
-        top_recs = [rec for rec in recs if int(rec["Estrelas"]) >= 4][:25]
-        if not top_recs:
-            st.info("Nenhuma pick com 4+ estrelas nos filtros atuais. Reduza value mínimo ou estrelas mínimas.")
-        for idx, rec in enumerate(top_recs, start=1):
-            with st.container(border=True):
-                col_a, col_b, col_c = st.columns([4, 1, 1])
-                with col_a:
-                    st.markdown(
-                        f"### {rec['Rating']} · {rec['Jogador']} — {rec['Stat']} {rec['Pick']}"
-                    )
-                    st.markdown(
-                        f"<span class='small-muted'>"
-                        f"🏟️ {rec['Jogo']} · Projeção **{rec['Projeção']:.1f}** (linha {rec['Linha']}) · "
-                        f"Cover **{rec['Prob (modelo) %']:.1f}%** · L5 {fmt_rate(rec.get('L5 %'))} · L10 {fmt_rate(rec.get('L10 %'))}"
-                        f"</span>",
-                        unsafe_allow_html=True,
-                    )
-                with col_b:
-                    st.markdown(
-                        f"<div class='value-positive' style='font-size:26px;text-align:center;'>"
-                        f"+{rec['Value (modelo) %']:.1f}%</div>",
-                        unsafe_allow_html=True,
-                    )
-                with col_c:
-                    if st.button("📊 Detalhes", key=f"top_{rec['rec_id']}", width="stretch"):
-                        st.session_state["selected_rec_id"] = rec["rec_id"]
-                        st.rerun()
     else:
-        st.header("🎯 Por jogo")
-        st.caption(
-            "Agrupado por partida. Detalhes completos sob demanda para não sobrecarregar o navegador."
-        )
-
-    for game_idx, game in enumerate(game_order):
-        if main_view != "Por jogo":
-            break
-        items = grouped[game]
-        render_items = items[: int(cfg["top_per_game"])]
-        best_value = max(item["Value (modelo) %"] for item in items)
-        expander_label = (
-            f"🏟️ {game} — {len(items)} sugestões "
-            f"(mostrando {len(render_items)}) · melhor value {best_value:.1f}%"
-        )
-        with st.expander(expander_label, expanded=(game_idx == 0), width="stretch"):
-            for idx, rec in enumerate(render_items, start=1):
-                with st.container(border=True):
-                    col_a, col_b, col_c = st.columns([4, 1, 1])
-                    with col_a:
-                        st.markdown(
-                            f"### {idx}. {rec.get('Rating', '')} {rec['Jogador']} — {rec['Stat']} {rec['Pick']}"
-                        )
-                        st.markdown(
-                            f"<span class='small-muted'>"
-                            f"🎲 {rec['Melhor Book']} · Odds {rec['Odds']:.2f} · Projeção {rec['Projeção']:.1f} "
-                            f"(Δ {rec['Diff vs linha']:+.1f})<br>"
-                            f"📊 Cover: {rec['Prob (modelo) %']:.1f}% · Edge vs book: +{rec['Value (modelo) %']:.1f}%<br>"
-                            f"📈 L5: {fmt_rate(rec.get('L5 %'))} · L10: {fmt_rate(rec.get('L10 %'))} · "
-                            f"{comparison_season}: {fmt_rate(rec.get('Taxa lado comp %'))} · H2H: {rec['H2H']}"
-                            f"</span>",
-                            unsafe_allow_html=True,
-                        )
-                    with col_b:
-                        klass = "value-positive" if rec["Value (modelo) %"] >= 0 else "value-negative"
-                        st.markdown(
-                            f"<div class='{klass}' style='font-size:26px;text-align:center;'>"
-                            f"+{rec['Value (modelo) %']:.1f}%</div>"
-                            f"<div class='small-muted' style='text-align:center;'>Value</div>",
-                            unsafe_allow_html=True,
-                        )
-                    with col_c:
-                        if st.button("📊 Detalhes", key=f"detail_{rec['rec_id']}", width="stretch"):
-                            st.session_state["selected_rec_id"] = rec["rec_id"]
-                            st.rerun()
-
-            st.markdown("<hr/>", unsafe_allow_html=True)
-            df_game = pd.DataFrame(render_items)
-            if not df_game.empty:
-                df_game["Label"] = df_game["Jogador"].str.split().str[-1] + " " + df_game["Stat"] + " " + df_game["Lado"]
-                fig = go.Figure(
-                    go.Bar(
-                        x=df_game["Label"],
-                        y=df_game["Value (modelo) %"],
-                        text=[f"{value:.1f}%" for value in df_game["Value (modelo) %"]],
-                        textposition="outside",
-                        hovertemplate="%{x}<br>Value: %{y:.1f}%<extra></extra>",
-                    )
-                )
-                fig.update_layout(
-                    title=f"Value por aposta — {game}",
-                    xaxis_title="Aposta",
-                    yaxis_title="Value (%)",
-                    xaxis_tickangle=-25,
-                    height=340,
-                    margin=dict(l=10, r=10, t=50, b=10),
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    showlegend=False,
-                )
-                st.plotly_chart(
-                    fig,
-                    width="stretch",
-                    config={"displayModeBar": False, "staticPlot": cfg["static_plot"]},
-                    key=f"game_chart_{_safe_key(game)}",
-                )
-
-    selected_rec_id = st.session_state.get("selected_rec_id")
-    selected_lookup = {rec["rec_id"]: rec for rec in recs}
-    if selected_rec_id and selected_rec_id in selected_lookup:
-        detail = selected_lookup[selected_rec_id]
-        player_id = int(detail["player_id"])
-        render_selected_detail(
-            detail,
-            logs.get((player_id, current_season)),
-            logs.get((player_id, comparison_season)),
-            static_plot=bool(cfg["static_plot"]),
-            current_season=current_season,
-            comparison_season=comparison_season,
-        )
-    elif selected_rec_id:
-        st.session_state["selected_rec_id"] = None
-        st.markdown("<hr/>", unsafe_allow_html=True)
-        st.info("A seleção atual saiu do filtro. Escolha outra aposta em **Detalhes**.")
-    else:
-        st.markdown("<hr/>", unsafe_allow_html=True)
-        st.info("Selecione uma aposta em **Detalhes** para abrir a análise completa sem pesar a página inteira.")
+        render_player_list(recs, logs, current_season, comparison_season, cfg)
 
     st.markdown("<hr/>", unsafe_allow_html=True)
     st.subheader("📋 Tabela completa")
